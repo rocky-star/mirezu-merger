@@ -19,12 +19,15 @@ import string
 import sys
 import tomllib
 import urllib.parse
-from collections.abc import Collection, Container, Sequence
+from collections.abc import Collection, Container, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict, cast, final
 
 import requests
 import ruamel.yaml
+from ruamel.yaml.nodes import ScalarNode
+from ruamel.yaml.representer import SafeRepresenter
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 from typing_extensions import NotRequired, assert_never, override
 
 EXIT_FAILURE: Final = 1
@@ -32,9 +35,19 @@ USER_AGENT: Final = 'clash-verge/1.19.4'
 BUILTIN_PROXY_NAMES: Final = frozenset([
     'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'])
 
+
+def _represent_double_quoted_str(
+        representer: SafeRepresenter,
+        data: DoubleQuotedScalarString) -> ScalarNode:
+    return representer.represent_scalar(
+        'tag:yaml.org,2002:str', data, style='"')
+
+
 logger = logging.getLogger()
 yaml = ruamel.yaml.YAML(typ='safe')
 yaml.width = float('Infinity')
+yaml.representer.add_representer(
+    DoubleQuotedScalarString, _represent_double_quoted_str)
 
 
 @final
@@ -309,6 +322,25 @@ def apply_patch(target: Patchable, patch: Patchable) -> Patchable:
     return working_copy
 
 
+def quote_clash_names(data: Mapping[str, object]) -> dict[str, object]:
+    result = dict(data)
+    for section in ('proxies', 'proxy-groups'):
+        items = result.get(section)
+        if isinstance(items, list):
+            quoted_items: list[object] = []
+            for item in cast(list[object], items):
+                if isinstance(item, dict):
+                    item_dict = cast(dict[object, object], item)
+                    name = item_dict.get('name')
+                    if isinstance(name, str):
+                        quoted_items.append(
+                            {**item_dict, 'name': DoubleQuotedScalarString(name)})
+                        continue
+                quoted_items.append(item)
+            result[section] = quoted_items
+    return result
+
+
 def install_translation(locale_name: str) -> None:
     mo_file_name = (
         importlib.resources.files('mirezu_merger')
@@ -393,7 +425,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                     providers_file_name)
         try:
             with open(providers_file_name, 'w', encoding='utf_8') as providers_file:
-                yaml.dump({'proxies': template['proxies']}, providers_file)
+                yaml.dump(
+                    quote_clash_names({'proxies': template['proxies']}),
+                    providers_file)
         except OSError:
             logger.exception(_('Failed to write the proxy-providers.yaml to %s'),
                              providers_file_name)
@@ -412,7 +446,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         try:
             args.outdir.mkdir(exist_ok=True)
             with open(output_file_name, 'w', encoding='utf_8') as output_file:
-                yaml.dump(output, output_file)
+                yaml.dump(quote_clash_names(output), output_file)
         except OSError:
             logger.exception(_('Failed to write the output of patch %s'),
                              profile_file_name)
