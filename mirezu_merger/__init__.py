@@ -330,12 +330,21 @@ def quote_clash_names(data: Mapping[str, object]) -> dict[str, object]:
             quoted_items: list[object] = []
             for item in cast(list[object], items):
                 if isinstance(item, dict):
-                    item_dict = cast(dict[object, object], item)
+                    item_dict = dict(cast(dict[object, object], item))
                     name = item_dict.get('name')
                     if isinstance(name, str):
-                        quoted_items.append(
-                            {**item_dict, 'name': DoubleQuotedScalarString(name)})
-                        continue
+                        item_dict['name'] = DoubleQuotedScalarString(name)
+                    if section == 'proxy-groups':
+                        group_proxies = item_dict.get('proxies')
+                        if isinstance(group_proxies, list):
+                            item_dict['proxies'] = [
+                                DoubleQuotedScalarString(p)
+                                if isinstance(p, str)
+                                else p
+                                for p in cast(list[object], group_proxies)
+                            ]
+                    quoted_items.append(item_dict)
+                    continue
                 quoted_items.append(item)
             result[section] = quoted_items
     return result
